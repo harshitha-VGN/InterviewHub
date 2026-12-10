@@ -74,7 +74,7 @@ function MyContributions() {
                             role={exp.role}
                             company={exp.company}
                             experience={exp.experience}
-                            createdAt={new Date(exp.createdAt).toLocaleDateString()}
+                            createdAt={exp.createdAt}
                         />
                     ))}
                 </div>
