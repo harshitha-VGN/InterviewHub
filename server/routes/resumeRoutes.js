@@ -11,6 +11,32 @@ const { protect } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Try models in order; retry transient errors (429/5xx) with backoff.
+// gemini-flash-latest tracks the newest Flash model and hits demand spikes (503).
+async function generateWithFallback(genAI, prompt) {
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
+  let lastError;
+  for (const modelName of models) {
+    const model = genAI.getGenerativeModel({ model: modelName });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await model.generateContent(prompt);
+        return result.response.text();
+      } catch (err) {
+        lastError = err;
+        const status = err.status || err.response?.status;
+        const transient = [429, 500, 502, 503, 504].includes(status);
+        console.error(`Gemini ${modelName} attempt ${attempt + 1} failed (${status || err.message})`);
+        if (!transient) break;
+        if (attempt < 2) await sleep(1000 * 2 ** attempt); // 1s, 2s
+      }
+    }
+  }
+  throw lastError;
+}
+
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 const escapeHtml = (value) => {
@@ -231,13 +257,18 @@ router.post('/analyze', protect, handleResumeUpload, async (req, res) => {
     const data = await pdf(dataBuffer);
     const resumeText = data.text;
 
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'AI service is not configured.' });
+    }
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: "gemini-flash-latest" });
-
     const prompt = getAIPrompt_JSON(resumeText, jobDescription.trim());
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    let rawTextFromAI = response.text();
+    let rawTextFromAI;
+    try {
+      rawTextFromAI = await generateWithFallback(genAI, prompt);
+    } catch (err) {
+      console.error('All Gemini models failed:', err.message);
+      return res.status(503).json({ error: 'The AI service is busy right now. Please try again in a minute.' });
+    }
 
     let resumeData;
     try {
