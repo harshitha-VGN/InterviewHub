@@ -86,7 +86,7 @@ const updateUserProfile = async (req, res) => {
             return res.status(400).json({ message: 'That username is already taken.' });
         }
 
-        res.status(500).json({ message: 'Error updating profile', error: error.message });
+        res.status(500).json({ message: 'Something went wrong. Please try again.' });
     }
 };
 

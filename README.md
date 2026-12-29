@@ -31,19 +31,18 @@
 - Community-driven knowledge base
 
 #### 2. **Experience Exploration**
-- Browse through real interview experiences from various companies
-- Filter and search functionality
+- Browse through real interview experiences from various companies (paginated, newest first)
 - Learn from peers' successes and challenges
 
 #### 3. **AI Resume Analyzer** 🤖
 The crown jewel of InterviewHub - an intelligent resume enhancement system featuring:
 
-- **PDF Resume Upload** - Upload your resume in PDF format
-- **AI-Powered Analysis** - Leverages Google Gemini 1.5 Flash for intelligent content improvement
+- **PDF Resume Upload** - Upload your resume in PDF format (up to 5MB)
+- **AI-Powered Analysis** - Leverages Google Gemini for intelligent content improvement
 - **Job Description Tailoring** - Customizes your resume based on specific job descriptions
 - **STAR Method Application** - Automatically rewrites experiences using Situation-Task-Action-Result framework
-- **Quantified Achievements** - Adds realistic metrics to demonstrate impact
-- **Professional Formatting** - Generates a beautifully formatted PDF with:
+- **Truthful Content Only** - Preserves only metrics and achievements already present in the original resume (never invents numbers)
+- **Professional Formatting** - Generates a formatted PDF with:
   - Clean, ATS-friendly design
   - Professional typography (Lato font)
   - Embedded SVG icons for contact information
@@ -136,7 +135,7 @@ interviewhub/
 │   │   └── experienceModel.js # Interview experience model
 │   ├── routes/               # API route handlers
 │   │   ├── userRoutes.js     # User profile endpoints
-│   │   ├── experienceRoute.js # Experience CRUD operations
+│   │   ├── experienceRoute.js # Experience endpoints (list, my, create)
 │   │   └── resumeRoutes.js   # AI resume analysis and PDF generation
 │   ├── middleware/           # Custom middleware (auth, etc.)
 │   ├── server.js             # Express server configuration
@@ -175,21 +174,22 @@ interviewhub/
 
 ### Environment Variables
 
-Create a `.env` file in the `server/` directory:
+Create a `.env` file in the `server/` directory (see `server/.env.example`):
 
 ```env
 PORT=5050
 MONGO_URI=your_mongodb_connection_string
 JWT_SECRET=your_super_secret_jwt_key
 GEMINI_API_KEY=your_google_gemini_api_key
+CLIENT_URL=http://localhost:3000
 ```
 
 ### Installation Steps
 
 1. **Clone the repository**
 ```bash
-git clone https://github.com/hansikareddy29/interviewhub.git
-cd interviewhub
+git clone https://github.com/hansikareddy29/Hubinterview.git
+cd Hubinterview
 ```
 
 2. **Install dependencies**
@@ -214,7 +214,7 @@ npm run dev
 ```
 
 The application will be available at:
-- **Frontend**: `http://localhost:5173` (Vite default)
+- **Frontend**: `http://localhost:3000` (configured in `client/vite.config.js`)
 - **Backend**: `http://localhost:5050`
 
 ---
