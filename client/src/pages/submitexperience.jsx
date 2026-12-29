@@ -27,12 +27,12 @@ const SubmitExperience = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-
+        
         const token = localStorage.getItem('token');
 
         if (!token) {
             handleNotification('You must be logged in to submit an experience.', 'error');
-            setTimeout(() => navigate('/login'), 2000);
+            setTimeout(() => navigate('/login'), 3000);
             return;
         }
 
@@ -51,17 +51,10 @@ const SubmitExperience = () => {
             });
 
             handleNotification('Experience submitted successfully! Redirecting...', 'success');
-            setTimeout(() => navigate("/explore"), 2000);
-
+            setTimeout(() => navigate("/explore"), 2000); 
+            
         } catch (error) {
             console.error('Error submitting experience:', error);
-            if (error.response?.status === 401) {
-                localStorage.removeItem('token');
-                localStorage.removeItem('username');
-                handleNotification('Your session has expired. Please log in again.', 'error');
-                setTimeout(() => navigate('/login'), 2000);
-                return;
-            }
             handleNotification('Failed to submit experience. Please try again.', 'error');
         } finally {
             setIsSubmitting(false);

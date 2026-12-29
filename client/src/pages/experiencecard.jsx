@@ -4,16 +4,17 @@ import { UserCircleIcon, BuildingOffice2Icon, CalendarDaysIcon } from '@heroicon
 const ExperienceCard = ({ username, role, company, experience, createdAt }) => {
     
     const formattedDate = (dateString) => {
-        try {
-            return new Date(dateString).toLocaleDateString('en-US', {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-            });
-        } catch (error) {
+        if (!dateString) return "Unknown Date";
+        const date = new Date(dateString);
+        if (Number.isNaN(date.getTime())) {
             console.error("Could not format date:", dateString);
             return "Invalid Date";
         }
+        return date.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+        });
     };
 
     return (
