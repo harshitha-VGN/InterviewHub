@@ -1,3 +1,4 @@
+delete global.DOMMatrix; // Fix for pdf-parse in Node.js 21+
 const express = require('express');
 require('dotenv').config();
 const cors = require('cors');
@@ -41,13 +42,13 @@ app.get('/', (req, res) => {
   res.send('API is running...');
 });
 
-// Signup route
-app.post('/api/auth/signup', async (req, res) => {
-  try {
-    const { username, email, password } = req.body;
-    let user = await User.findOne({ email });
-    if (user) {
-      return res.status(400).json({ message: 'User with this email already exists.' });
+// we will create a SIGNUP route 
+app.post('/api/auth/signup',async(req,res)=>{
+try{
+    const {username,email,password}=req.body;
+    let user=await User.findOne({email});
+    if(user){
+        return res.status(400).json({message:'User with this email already exists.'});
     }
     user = new User({ username, email, password });
     await user.save();

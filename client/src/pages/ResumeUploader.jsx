@@ -14,7 +14,7 @@ const ResumeUploader = () => {
         setNotification({ message, type });
     };
 
-    const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
     const handleFileChange = (e) => {
         const file = e.target.files[0];
@@ -28,7 +28,7 @@ const ResumeUploader = () => {
 
         if (file.size > MAX_FILE_SIZE) {
             setResumeFile(null);
-            handleNotification('File size exceeds the 5MB limit. Please upload a smaller file.', 'error');
+            handleNotification('File size exceeds the 10MB limit. Please upload a smaller file.', 'error');
             return;
         }
 
@@ -49,7 +49,7 @@ const ResumeUploader = () => {
 
         if (file.size > MAX_FILE_SIZE) {
             setResumeFile(null);
-            handleNotification('File size exceeds the 5MB limit. Please upload a smaller file.', 'error');
+            handleNotification('File size exceeds the 10MB limit. Please upload a smaller file.', 'error');
             return;
         }
 
