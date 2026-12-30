@@ -16,11 +16,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Try models in order; retry transient errors (429/5xx) with backoff.
 // gemini-flash-latest tracks the newest Flash model and hits demand spikes (503).
-async function generateWithFallback(genAI, prompt) {
+async function generateWithFallback(genAI, prompt, generationConfig) {
   const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
   let lastError;
   for (const modelName of models) {
-    const model = genAI.getGenerativeModel({ model: modelName });
+    const model = genAI.getGenerativeModel({ model: modelName, generationConfig });
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await model.generateContent(prompt);
@@ -282,7 +282,7 @@ const getResumeHTML = (data) => {
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10MB max file size limit
+    fileSize: MAX_FILE_SIZE,
   },
   fileFilter: (req, file, cb) => {
     if (file.mimetype === 'application/pdf') {
@@ -297,7 +297,7 @@ const uploadResumeMiddleware = (req, res, next) => {
   upload.single('resume')(req, res, (err) => {
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ error: 'File size exceeds limit of 10MB.' });
+        return res.status(400).json({ error: 'File size exceeds limit of 5MB.' });
       }
       return res.status(400).json({ error: err.message });
     } else if (err) {
@@ -342,25 +342,18 @@ router.post('/analyze', uploadResumeMiddleware, async (req, res) => {
       return res.status(500).json({ error: 'AI service is not configured.' });
     }
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({
-      model: "gemini-3.5-flash-lite",
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: resumeSchema,
-      },
-    });
-
     const prompt = getAIPrompt_JSON(resumeText, jobDescription);
     console.log("Calling Gemini API...");
-    let result;
+    let rawTextFromAI;
     try {
-      result = await model.generateContent(prompt);
+      rawTextFromAI = await generateWithFallback(genAI, prompt, {
+        responseMimeType: "application/json",
+        responseSchema: resumeSchema,
+      });
     } catch (geminiError) {
       console.error("Gemini API call failed:", geminiError.message, geminiError.status || '');
-      throw new Error(`AI service error: ${geminiError.message}`);
+      return res.status(503).json({ error: 'The AI service is busy right now. Please try again in a minute.' });
     }
-    const response = await result.response;
-    let rawTextFromAI = response.text();
     console.log("Gemini raw response length:", rawTextFromAI.length);
 
     let resumeData;
@@ -389,18 +382,13 @@ router.post('/analyze', uploadResumeMiddleware, async (req, res) => {
 
     console.log("PDF generated successfully.");
 
-      console.log("PDF generated successfully.");
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
-      res.send(pdfBuffer);
-    } finally {
-      await browser.close();
-    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
+    res.send(pdfBuffer);
   } catch (error) {
     console.error('Error during resume analysis:', error);
     if (!res.headersSent) {
-      res.status(500).json({ error: error.message || 'An error occurred during resume analysis.' });
+      res.status(500).json({ error: 'An error occurred during resume analysis.' });
     }
   } finally {
     if (browser) {
