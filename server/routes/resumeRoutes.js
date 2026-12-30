@@ -3,7 +3,8 @@ const path = require('path');
 const multer = require('multer');
 delete global.DOMMatrix; // Fixes pdf-parse crashing in Node.js 21+ environments
 const pdf = require('pdf-parse');
-const { GoogleGenerativeAI } = require("@google/generative-ai");
+const { GoogleGenerativeAI, SchemaType } = require("@google/generative-ai");
+const fs = require('fs');
 const puppeteer = require('puppeteer-core');
 const chromium = require('@sparticuz/chromium');
 const JSON5 = require('json5');
@@ -15,11 +16,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Try models in order; retry transient errors (429/5xx) with backoff.
 // gemini-flash-latest tracks the newest Flash model and hits demand spikes (503).
-async function generateWithFallback(genAI, prompt) {
+async function generateWithFallback(genAI, prompt, generationConfig) {
   const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
   let lastError;
   for (const modelName of models) {
-    const model = genAI.getGenerativeModel({ model: modelName });
+    const model = genAI.getGenerativeModel({ model: modelName, generationConfig });
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await model.generateContent(prompt);
@@ -98,6 +99,74 @@ const getAIPrompt_JSON = (resumeText, jobDescription) => {
 
     Now, generate the complete, enhanced resume as a single, valid JSON object.
     `;
+};
+
+const resumeSchema = {
+  type: SchemaType.OBJECT,
+  properties: {
+    name: { type: SchemaType.STRING },
+    contact: {
+      type: SchemaType.OBJECT,
+      properties: {
+        email: { type: SchemaType.STRING },
+        phone: { type: SchemaType.STRING },
+        location: { type: SchemaType.STRING },
+      },
+    },
+    links: {
+      type: SchemaType.OBJECT,
+      properties: {
+        github: { type: SchemaType.STRING },
+        linkedin: { type: SchemaType.STRING },
+        leetcode: { type: SchemaType.STRING },
+      },
+    },
+    summary: { type: SchemaType.STRING },
+    education: {
+      type: SchemaType.ARRAY,
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          university: { type: SchemaType.STRING },
+          degree: { type: SchemaType.STRING },
+          date: { type: SchemaType.STRING },
+          gpa: { type: SchemaType.STRING },
+        },
+      },
+    },
+    projects: {
+      type: SchemaType.ARRAY,
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          title: { type: SchemaType.STRING },
+          tech: { type: SchemaType.STRING },
+          link: { type: SchemaType.STRING },
+          description: {
+            type: SchemaType.ARRAY,
+            items: { type: SchemaType.STRING },
+          },
+        },
+        required: ["title", "description"],
+      },
+    },
+    skills: {
+      type: SchemaType.ARRAY,
+      items: {
+        type: SchemaType.OBJECT,
+        properties: {
+          category: { type: SchemaType.STRING },
+          items: { type: SchemaType.STRING },
+        },
+        required: ["category", "items"],
+      },
+    },
+    achievements: {
+      type: SchemaType.ARRAY,
+      items: { type: SchemaType.STRING },
+    },
+  },
+  required: ["name", "skills", "projects", "education"],
 };
 
 const getResumeHTML = (data) => {
@@ -212,75 +281,86 @@ const getResumeHTML = (data) => {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_FILE_SIZE },
+  limits: {
+    fileSize: MAX_FILE_SIZE,
+  },
   fileFilter: (req, file, cb) => {
-    const ext = path.extname(file.originalname || '').toLowerCase();
-    if (file.mimetype === 'application/pdf' && ext === '.pdf') {
+    if (file.mimetype === 'application/pdf') {
       cb(null, true);
     } else {
-      const err = new Error('Only PDF files are allowed.');
-      err.statusCode = 400;
-      cb(err, false);
+      cb(new Error('Only PDF files are allowed. Please upload a valid PDF document.'));
     }
   },
 });
 
-const handleResumeUpload = (req, res, next) => {
+const uploadResumeMiddleware = (req, res, next) => {
   upload.single('resume')(req, res, (err) => {
-    if (!err) return next();
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ error: 'File size exceeds the 5 MB limit.' });
+        return res.status(400).json({ error: 'File size exceeds limit of 5MB.' });
       }
-      return res.status(400).json({ error: 'Invalid file upload.' });
-    }
-    if (err.statusCode === 400) {
+      return res.status(400).json({ error: err.message });
+    } else if (err) {
       return res.status(400).json({ error: err.message });
     }
-    console.error('Upload error:', err);
-    return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    next();
   });
 };
 
-router.post('/analyze', protect, handleResumeUpload, async (req, res) => {
+router.post('/analyze', uploadResumeMiddleware, async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No resume file uploaded.' });
   }
 
+  let browser = null;
+
   try {
     const { jobDescription } = req.body;
-    if (!jobDescription || typeof jobDescription !== 'string' || !jobDescription.trim()) {
+    if (!jobDescription || !jobDescription.trim()) {
       return res.status(400).json({ error: 'Job description is required.' });
     }
 
     const dataBuffer = req.file.buffer;
-    const data = await pdf(dataBuffer);
-    const resumeText = data.text;
+    let resumeText = '';
+    try {
+      const data = await pdf(dataBuffer);
+      resumeText = data.text ? data.text.trim() : '';
+    } catch (pdfError) {
+      console.error('PDF parsing error:', pdfError.message);
+      return res.status(400).json({
+        error: 'Unable to parse PDF. The file may be corrupted or password-protected.'
+      });
+    }
+
+    if (!resumeText || resumeText.length < 50) {
+      return res.status(400).json({
+        error: 'Uploaded PDF contains no readable text. Scanned or image-only PDFs are not supported.'
+      });
+    }
 
     if (!process.env.GEMINI_API_KEY) {
       return res.status(500).json({ error: 'AI service is not configured.' });
     }
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const prompt = getAIPrompt_JSON(resumeText, jobDescription.trim());
+    const prompt = getAIPrompt_JSON(resumeText, jobDescription);
+    console.log("Calling Gemini API...");
     let rawTextFromAI;
     try {
-      rawTextFromAI = await generateWithFallback(genAI, prompt);
-    } catch (err) {
-      console.error('All Gemini models failed:', err.message);
+      rawTextFromAI = await generateWithFallback(genAI, prompt, {
+        responseMimeType: "application/json",
+        responseSchema: resumeSchema,
+      });
+    } catch (geminiError) {
+      console.error("Gemini API call failed:", geminiError.message, geminiError.status || '');
       return res.status(503).json({ error: 'The AI service is busy right now. Please try again in a minute.' });
     }
+    console.log("Gemini raw response length:", rawTextFromAI.length);
 
     let resumeData;
     try {
-      const firstBraceIndex = rawTextFromAI.indexOf('{');
-      const lastBraceIndex = rawTextFromAI.lastIndexOf('}');
-      if (firstBraceIndex === -1 || lastBraceIndex === -1) {
-        throw new Error("No JSON object found in AI response.");
-      }
-      const jsonSubstring = rawTextFromAI.substring(firstBraceIndex, lastBraceIndex + 1);
-      resumeData = JSON5.parse(jsonSubstring);
+      resumeData = JSON.parse(rawTextFromAI);
     } catch (e) {
-      console.error("Failed to parse JSON from AI response:", rawTextFromAI);
+      console.error("Failed to parse JSON from AI response:", rawTextFromAI.substring(0, 500));
       throw new Error("The AI returned an unrecoverable data format.");
     }
 
@@ -289,30 +369,35 @@ router.post('/analyze', protect, handleResumeUpload, async (req, res) => {
     const htmlContent = getResumeHTML(resumeData);
 
     // Use puppeteer-core + @sparticuz/chromium (works on Render free tier)
-    const browser = await puppeteer.launch({
+    browser = await puppeteer.launch({
       args: chromium.args,
       defaultViewport: chromium.defaultViewport,
       executablePath: await chromium.executablePath(),
       headless: chromium.headless,
     });
 
-    try {
-      const page = await browser.newPage();
-      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
-      const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true });
+    const page = await browser.newPage();
+    await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true });
 
-      console.log("PDF generated successfully.");
+    console.log("PDF generated successfully.");
 
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
-      res.send(pdfBuffer);
-    } finally {
-      await browser.close();
-    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
+    res.send(pdfBuffer);
   } catch (error) {
     console.error('Error during resume analysis:', error);
     if (!res.headersSent) {
-      res.status(500).json({ error: 'Something went wrong. Please try again.' });
+      res.status(500).json({ error: 'An error occurred during resume analysis.' });
+    }
+  } finally {
+    if (browser) {
+      try {
+        await browser.close();
+        console.log("Puppeteer browser closed successfully.");
+      } catch (closeError) {
+        console.error("Error closing browser:", closeError);
+      }
     }
   }
 });

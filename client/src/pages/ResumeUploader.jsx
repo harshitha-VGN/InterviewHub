@@ -1,63 +1,64 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { saveAs } from 'file-saver';
 import Toast from '../components/Toast'; 
 import { DocumentArrowUpIcon, DocumentMagnifyingGlassIcon } from '@heroicons/react/24/solid';
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5050';
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 const ResumeUploader = () => {
     const [resumeFile, setResumeFile] = useState(null);
     const [jobDescription, setJobDescription] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [notification, setNotification] = useState({ message: '', type: '' });
     const [inputKey, setInputKey] = useState(Date.now());
-    const navigate = useNavigate();
     const handleNotification = (message, type) => {
         setNotification({ message, type });
     };
 
-    const validateSelectedFile = (file) => {
-        if (!file) return false;
-        const isPdfType = file.type === 'application/pdf';
-        const isPdfExt = file.name.toLowerCase().endsWith('.pdf');
-        if (!isPdfType || !isPdfExt) {
-            setResumeFile(null);
-            handleNotification('Please upload a valid PDF file.', 'error');
-            return false;
-        }
-        if (file.size > MAX_FILE_SIZE) {
-            setResumeFile(null);
-            handleNotification('File size exceeds the 5 MB limit.', 'error');
-            return false;
-        }
-        setResumeFile(file);
-        return true;
-    };
+    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
     const handleFileChange = (e) => {
         const file = e.target.files[0];
-        validateSelectedFile(file);
+        if (!file) return;
+
+        if (file.type !== 'application/pdf') {
+            setResumeFile(null);
+            handleNotification('Please upload a valid PDF file.', 'error');
+            return;
+        }
+
+        if (file.size > MAX_FILE_SIZE) {
+            setResumeFile(null);
+            handleNotification('File size exceeds the 10MB limit. Please upload a smaller file.', 'error');
+            return;
+        }
+
+        setResumeFile(file);
     };
-    
     
     const handleDragOver = (e) => e.preventDefault();
     const handleDrop = (e) => {
         e.preventDefault();
         const file = e.dataTransfer.files[0];
-        validateSelectedFile(file);
+        if (!file) return;
+
+        if (file.type !== 'application/pdf') {
+            setResumeFile(null);
+            handleNotification('Please upload a valid PDF file.', 'error');
+            return;
+        }
+
+        if (file.size > MAX_FILE_SIZE) {
+            setResumeFile(null);
+            handleNotification('File size exceeds the 10MB limit. Please upload a smaller file.', 'error');
+            return;
+        }
+
+        setResumeFile(file);
     };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const token = localStorage.getItem('token');
-        if (!token) {
-            handleNotification('You must be logged in to use the resume optimizer.', 'error');
-            setTimeout(() => navigate('/login'), 2000);
-            return;
-        }
-
-        if (!resumeFile || !jobDescription.trim()) {
+        if (!resumeFile || !jobDescription) {
             handleNotification('Please upload a resume and provide a job description.', 'error');
             return;
         }
@@ -66,11 +67,13 @@ const ResumeUploader = () => {
 
         const formData = new FormData();
         formData.append('resume', resumeFile);
-        formData.append('jobDescription', jobDescription.trim());
+        formData.append('jobDescription', jobDescription);
 
         try {
+            const token = localStorage.getItem('token');
             const response = await axios.post(`${API_URL}/api/resume/analyze`, formData, {
                 headers: {
+                    'Content-Type': 'multipart/form-data',
                     Authorization: `Bearer ${token}`,
                 },
                 responseType: 'blob',
@@ -88,25 +91,15 @@ const ResumeUploader = () => {
 
         } catch (err) {
             console.error('Upload failed:', err);
-
-            if (err.response?.status === 401) {
-                localStorage.removeItem('token');
-                localStorage.removeItem('username');
-                handleNotification('Your session has expired. Please log in again.', 'error');
-                setTimeout(() => navigate('/login'), 2000);
-                return;
-            }
             
-            if (err.response && err.response.data instanceof Blob) {
+            if (err.response && err.response.data.toString() === '[object Blob]') {
                 const errText = await err.response.data.text();
                 try {
                     const errJson = JSON.parse(errText);
-                    handleNotification(errJson.error || errJson.message || 'An unexpected error occurred.', 'error');
-                } catch {
+                    handleNotification(errJson.error || 'An unexpected error occurred.', 'error');
+                } catch (parseError) {
                     handleNotification('An unexpected error occurred and it could not be parsed.', 'error');
                 }
-            } else if (err.response?.data?.error || err.response?.data?.message) {
-                handleNotification(err.response.data.error || err.response.data.message, 'error');
             } else {
                 handleNotification('An unexpected server error occurred.', 'error');
             }

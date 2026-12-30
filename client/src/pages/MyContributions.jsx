@@ -11,33 +11,29 @@ function MyContributions() {
 
     useEffect(() => {
         const fetchMyExperiences = async () => {
+            
             const token = localStorage.getItem('token');
 
             if (!token) {
                 setError('You must be logged in to see your contributions.');
                 setIsLoading(false);
-                setTimeout(() => navigate('/login'), 2000);
+              
+                setTimeout(() => navigate('/login'), 3000);
                 return;
             }
 
             try {
+               
                 const response = await axios.get(`${API_URL}/api/experiences/my`, {
                     headers: {
                         Authorization: `Bearer ${token}`,
                     },
                 });
-
+                
                 setMyExperiences(response.data);
 
             } catch (err) {
                 console.error('Error fetching your experiences:', err);
-                if (err.response?.status === 401) {
-                    localStorage.removeItem('token');
-                    localStorage.removeItem('username');
-                    setError('Your session has expired. Please log in again.');
-                    setTimeout(() => navigate('/login'), 2000);
-                    return;
-                }
                 setError('Could not fetch your experiences. Please try again later.');
             } finally {
                 setIsLoading(false);
@@ -78,7 +74,7 @@ function MyContributions() {
                             role={exp.role}
                             company={exp.company}
                             experience={exp.experience}
-                            createdAt={new Date(exp.createdAt).toLocaleDateString()}
+                            createdAt={exp.createdAt}
                         />
                     ))}
                 </div>
