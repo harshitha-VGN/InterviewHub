@@ -15,8 +15,11 @@ function MyExperiences() {
     useEffect(() => {
         const fetchExperiences = async () => {
             try {
-                const response = await axios.get(`${API_URL}/api/experiences`);
-                setExperiences(response.data);
+                const response = await axios.get(`${API_URL}/api/experiences`, {
+                    params: { page: 1, limit: 20 },
+                });
+                const data = response.data;
+                setExperiences(Array.isArray(data) ? data : (data.experiences || []));
                 console.log('Fetched Experiences:', response.data);
                 setIsLoading(false);
             } catch (error) {

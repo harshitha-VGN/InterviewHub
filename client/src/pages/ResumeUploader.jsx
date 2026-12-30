@@ -70,8 +70,12 @@ const ResumeUploader = () => {
         formData.append('jobDescription', jobDescription);
 
         try {
+            const token = localStorage.getItem('token');
             const response = await axios.post(`${API_URL}/api/resume/analyze`, formData, {
-                headers: { 'Content-Type': 'multipart/form-data' },
+                headers: {
+                    'Content-Type': 'multipart/form-data',
+                    Authorization: `Bearer ${token}`,
+                },
                 responseType: 'blob',
             });
 
@@ -155,7 +159,7 @@ const ResumeUploader = () => {
                                         </label>
                                         <p className="pl-1">or drag and drop</p>
                                     </div>
-                                    <p className="text-xs text-gray-500">PDF up to 10MB</p>
+                                    <p className="text-xs text-gray-500">PDF up to 5MB</p>
                                     {resumeFile && <p className="text-sm font-semibold text-green-700 mt-2">{resumeFile.name}</p>}
                                 </div>
                             </div>

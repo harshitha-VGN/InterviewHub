@@ -12,9 +12,9 @@ function MyContributions() {
     useEffect(() => {
         const fetchMyExperiences = async () => {
             
-            const username = localStorage.getItem('username');
+            const token = localStorage.getItem('token');
 
-            if (!username) {
+            if (!token) {
                 setError('You must be logged in to see your contributions.');
                 setIsLoading(false);
               
@@ -25,9 +25,9 @@ function MyContributions() {
             try {
                
                 const response = await axios.get(`${API_URL}/api/experiences/my`, {
-                    params: {
-                        username: username 
-                    }
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                    },
                 });
                 
                 setMyExperiences(response.data);

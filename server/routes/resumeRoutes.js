@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const multer = require('multer');
 delete global.DOMMatrix; // Fixes pdf-parse crashing in Node.js 21+ environments
 const pdf = require('pdf-parse');
@@ -7,8 +8,60 @@ const fs = require('fs');
 const puppeteer = require('puppeteer-core');
 const chromium = require('@sparticuz/chromium');
 const JSON5 = require('json5');
+const { protect } = require('../middleware/authMiddleware');
 
 const router = express.Router();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Try models in order; retry transient errors (429/5xx) with backoff.
+// gemini-flash-latest tracks the newest Flash model and hits demand spikes (503).
+async function generateWithFallback(genAI, prompt) {
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-flash-latest'];
+  let lastError;
+  for (const modelName of models) {
+    const model = genAI.getGenerativeModel({ model: modelName });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const result = await model.generateContent(prompt);
+        return result.response.text();
+      } catch (err) {
+        lastError = err;
+        const status = err.status || err.response?.status;
+        const transient = [429, 500, 502, 503, 504].includes(status);
+        console.error(`Gemini ${modelName} attempt ${attempt + 1} failed (${status || err.message})`);
+        if (!transient) break;
+        if (attempt < 2) await sleep(1000 * 2 ** attempt); // 1s, 2s
+      }
+    }
+  }
+  throw lastError;
+}
+
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+
+const escapeHtml = (value) => {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+const sanitizeUrl = (url) => {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+      return parsed.href;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+};
 
 const getAIPrompt_JSON = (resumeText, jobDescription) => {
   return `
@@ -17,7 +70,7 @@ const getAIPrompt_JSON = (resumeText, jobDescription) => {
     **CONTENT IMPROVEMENT INSTRUCTIONS (MOST IMPORTANT):**
     1.  **Analyze and Rewrite:** Rewrite every project and experience bullet point to be more professional.
     2.  **Use the STAR Method:** For each bullet point, implicitly follow the STAR method (Situation, Task, Action, Result). Describe the action taken and, critically, the positive RESULT.
-    3.  **Quantify Everything:** Where possible, add compelling, realistic metrics to demonstrate impact. Examples: "Reduced API response time by 200ms," "Increased user engagement by 15%."
+    3.  **Truthful Metrics Only:** Only use numbers and metrics that already exist in the original resume text. Never invent, estimate, or add metrics, results, percentages, or achievements that are not in the original resume.
     4.  **Use Powerful Action Verbs:** Start bullet points with verbs like "Architected," "Engineered," "Optimized," "Implemented," "Spearheaded."
     5. keep CGPA in Education section if available, but do not add it if not present in the original resume.
 
@@ -126,14 +179,17 @@ const getResumeHTML = (data) => {
     github: `<svg width="1em" height="1em" viewBox="0 0 16 16" fill="currentColor" style="vertical-align: -0.125em; margin-right: 0.3em;"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>`,
   };
 
-  const createList = (items) => (items || []).map(item => `<li>${item}</li>`).join('');
+  const createList = (items) => (Array.isArray(items) ? items : []).map(item => `<li>${escapeHtml(item)}</li>`).join('');
+  const safeName = escapeHtml(name || '');
+  const safeEmailHref = contact.email ? sanitizeUrl(`mailto:${String(contact.email).trim()}`) : '';
+  const safeGithubHref = sanitizeUrl(links.github);
 
   return `
     <!DOCTYPE html>
     <html lang="en">
     <head>
         <meta charset="UTF-8">
-        <title>${name}'s Resume</title>
+        <title>${safeName}'s Resume</title>
         <style>
             @import url('https://fonts.googleapis.com/css2?family=Lato:wght@400;700&display=swap');
             body { font-family: 'Lato', sans-serif; font-size: 11pt; line-height: 1.5; color: #333333; }
@@ -161,16 +217,16 @@ const getResumeHTML = (data) => {
     <body>
         <div class="page">
             <div class="header">
-                <h1>${name || ''}</h1>
+                <h1>${safeName}</h1>
                 <div class="contact-info">
-                    ${contact.location ? `<span class="contact-item">${icons.location}${contact.location}</span>` : ''}
-                    ${contact.phone ? `<span class="contact-item">${icons.phone}${contact.phone}</span>` : ''}
-                    ${contact.email ? `<a class="contact-item" href="mailto:${contact.email}">${icons.email}${contact.email}</a>` : ''}
-                    ${links.github ? `<a class="contact-item" href="${links.github}" target="_blank">${icons.github}GitHub</a>` : ''}
+                    ${contact.location ? `<span class="contact-item">${icons.location}${escapeHtml(contact.location)}</span>` : ''}
+                    ${contact.phone ? `<span class="contact-item">${icons.phone}${escapeHtml(contact.phone)}</span>` : ''}
+                    ${contact.email ? (safeEmailHref ? `<a class="contact-item" href="${escapeHtml(safeEmailHref)}">${icons.email}${escapeHtml(contact.email)}</a>` : `<span class="contact-item">${icons.email}${escapeHtml(contact.email)}</span>`) : ''}
+                    ${safeGithubHref ? `<a class="contact-item" href="${escapeHtml(safeGithubHref)}" target="_blank" rel="noopener noreferrer">${icons.github}GitHub</a>` : ''}
                 </div>
             </div>
 
-            ${summary ? `<section><h2>Summary</h2><p>${summary}</p></section>` : ''}
+            ${summary ? `<section><h2>Summary</h2><p>${escapeHtml(summary)}</p></section>` : ''}
 
             ${education.length > 0 ? `
             <section>
@@ -178,42 +234,45 @@ const getResumeHTML = (data) => {
                 ${education.map(e => `
                 <div class="entry">
                     <div class="entry-header">
-                        <span class="title">${e.university || ''}</span>
-                        <span class="date">${e.date || ''}</span>
+                        <span class="title">${escapeHtml(e.university || '')}</span>
+                        <span class="date">${escapeHtml(e.date || '')}</span>
                     </div>
-                    <div class="sub-header">${e.degree || ''}</div>
-                    ${e.gpa ? `<div>${e.gpa}</div>` : ''}
+                    <div class="sub-header">${escapeHtml(e.degree || '')}</div>
+                    ${e.gpa ? `<div>${escapeHtml(e.gpa)}</div>` : ''}
                 </div>`).join('')}
             </section>` : ''}
 
             ${projects.length > 0 ? `
             <section>
                 <h2>Projects</h2>
-                ${projects.map(p => `
+                ${projects.map(p => {
+                    const safeProjectLink = sanitizeUrl(p.link);
+                    return `
                 <div class="entry">
                     <div class="entry-header">
-                        <span class="title">${p.title || ''}</span>
+                        <span class="title">${escapeHtml(p.title || '')}</span>
                         <span class="date">
-                            ${p.link ? `<a href="${p.link}" target="_blank">${icons.github} GitHub Link</a>` : ''}
+                            ${safeProjectLink ? `<a href="${escapeHtml(safeProjectLink)}" target="_blank" rel="noopener noreferrer">${icons.github} GitHub Link</a>` : ''}
                         </span>
                     </div>
-                    ${p.tech ? `<div class="sub-header">${p.tech}</div>` : ''}
+                    ${p.tech ? `<div class="sub-header">${escapeHtml(p.tech)}</div>` : ''}
                     <ul>${createList(p.description)}</ul>
-                </div>`).join('')}
+                </div>`;
+                }).join('')}
             </section>` : ''}
 
             ${skills.length > 0 ? `
             <section>
                 <h2>Skills</h2>
                 <ul class="skills-list">
-                    ${skills.map(s => `<li><strong>${s.category || ''}:</strong> <span>${s.items || ''}</span></li>`).join('')}
+                    ${skills.map(s => `<li><strong>${escapeHtml(s.category || '')}:</strong> <span>${escapeHtml(s.items || '')}</span></li>`).join('')}
                 </ul>
             </section>` : ''}
 
             ${achievements.length > 0 ? `
             <section>
                 <h2>Achievements</h2>
-                <ul>${createList(achievements.map(a => (typeof a === 'string' ? a : a.description)))}</ul>
+                <ul>${createList(achievements.map(a => (typeof a === 'string' ? a : a?.description)))}</ul>
             </section>` : ''}
         </div>
     </body>
@@ -279,6 +338,9 @@ router.post('/analyze', uploadResumeMiddleware, async (req, res) => {
       });
     }
 
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'AI service is not configured.' });
+    }
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({
       model: "gemini-3.5-flash-lite",
@@ -327,10 +389,14 @@ router.post('/analyze', uploadResumeMiddleware, async (req, res) => {
 
     console.log("PDF generated successfully.");
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
-    res.send(pdfBuffer);
+      console.log("PDF generated successfully.");
 
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename=revised-resume.pdf');
+      res.send(pdfBuffer);
+    } finally {
+      await browser.close();
+    }
   } catch (error) {
     console.error('Error during resume analysis:', error);
     if (!res.headersSent) {

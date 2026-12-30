@@ -28,10 +28,9 @@ const SubmitExperience = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
         
-        const username = localStorage.getItem('username');
         const token = localStorage.getItem('token');
 
-        if (!username || !token) {
+        if (!token) {
             handleNotification('You must be logged in to submit an experience.', 'error');
             setTimeout(() => navigate('/login'), 3000);
             return;
@@ -40,8 +39,16 @@ const SubmitExperience = () => {
         setIsSubmitting(true);
 
         try {
-            const payload = { ...formData, username };
-            await axios.post(`${API_URL}/api/experiences/new`, payload);
+            const payload = {
+                role: formData.role,
+                company: formData.company,
+                experience: formData.experience,
+            };
+            await axios.post(`${API_URL}/api/experiences/new`, payload, {
+                headers: {
+                    Authorization: `Bearer ${token}`,
+                },
+            });
 
             handleNotification('Experience submitted successfully! Redirecting...', 'success');
             setTimeout(() => navigate("/explore"), 2000); 
